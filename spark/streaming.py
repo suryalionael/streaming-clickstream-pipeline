@@ -99,6 +99,20 @@ def drop_oos_range(df: DataFrame) -> DataFrame:
     )
 
 
+def append_delta(df: DataFrame, path: str, epoch_id: int) -> None:
+    """Append a batch to a Delta table, skipping it if a retry already committed it."""
+    writer = (
+        df.write.format("delta")
+        .mode("append")
+        .partitionBy("year", "month", "day", "hour")
+        .option("mergeSchema", "true")
+    )
+    query_id = df.sparkSession.sparkContext.getLocalProperty("sql.streaming.queryId")
+    if query_id:
+        writer = writer.option("txnAppId", query_id).option("txnVersion", epoch_id)
+    writer.save(path)
+
+
 def write_to_dead_letter(df: DataFrame, epoch_id: int) -> None:
     """Write invalid Kafka messages to dead-letter Delta table."""
     dl = (
@@ -117,9 +131,7 @@ def write_to_dead_letter(df: DataFrame, epoch_id: int) -> None:
         .withColumn("hour", F.hour(F.current_timestamp()))
     )
 
-    dl.write.format("delta").mode("append").partitionBy("year", "month", "day", "hour").save(
-        config.dead_letter_path
-    )
+    append_delta(dl, config.dead_letter_path, epoch_id)
     logger.info(
         "Dead-letter write complete",
         extra={"epoch_id": epoch_id, "records": dl.count()},
@@ -135,9 +147,7 @@ def write_to_bronze(df: DataFrame, epoch_id: int) -> None:
     batch_df = batch_df.transform(add_partition_columns)
     batch_df = validate_event(batch_df)[0]
 
-    batch_df.write.format("delta").mode("append").partitionBy(
-        "year", "month", "day", "hour"
-    ).option("mergeSchema", "true").save(config.bronze_path)
+    append_delta(batch_df, config.bronze_path, epoch_id)
     logger.info("Bronze write complete", extra={"epoch_id": epoch_id, "records": df.count()})
 
 
@@ -152,9 +162,7 @@ def write_to_silver(df: DataFrame, epoch_id: int) -> None:
     batch_df = batch_df.transform(add_partition_columns)
     batch_df = batch_df.withColumn("ingestion_timestamp", F.current_timestamp().cast("string"))
 
-    batch_df.write.format("delta").mode("append").partitionBy(
-        "year", "month", "day", "hour"
-    ).option("mergeSchema", "true").save(config.silver_path)
+    append_delta(batch_df, config.silver_path, epoch_id)
     logger.info("Silver write complete", extra={"epoch_id": epoch_id, "records": df.count()})
 
 
@@ -172,21 +180,15 @@ def write_to_gold(df: DataFrame, epoch_id: int) -> None:
 
     funnel_df = compute_funnel_metrics(batch_df, window_duration, slide_duration)
     if funnel_df.count() > 0:
-        funnel_df.write.format("delta").mode("append").partitionBy(
-            "year", "month", "day", "hour"
-        ).option("mergeSchema", "true").save(f"{config.gold_path}/funnel_metrics")
+        append_delta(funnel_df, f"{config.gold_path}/funnel_metrics", epoch_id)
 
     product_df = compute_product_performance(batch_df, window_duration)
     if product_df.count() > 0:
-        product_df.write.format("delta").mode("append").partitionBy(
-            "year", "month", "day", "hour"
-        ).option("mergeSchema", "true").save(f"{config.gold_path}/product_performance")
+        append_delta(product_df, f"{config.gold_path}/product_performance", epoch_id)
 
     traffic_df = compute_traffic_analytics(batch_df, window_duration)
     if traffic_df.count() > 0:
-        traffic_df.write.format("delta").mode("append").partitionBy(
-            "year", "month", "day", "hour"
-        ).option("mergeSchema", "true").save(f"{config.gold_path}/traffic_analytics")
+        append_delta(traffic_df, f"{config.gold_path}/traffic_analytics", epoch_id)
 
     logger.info(
         "Gold write complete",
@@ -201,6 +203,7 @@ def write_to_gold(df: DataFrame, epoch_id: int) -> None:
 
 def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
     """Process each micro-batch for all layers in a single pass."""
+    df = df.persist()  # every count and write below would otherwise re-read Kafka
     try:
         row_count = df.count()
         if row_count == 0:
@@ -238,7 +241,11 @@ def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
         write_to_silver(parsed_df, epoch_id)
         write_to_gold(parsed_df, epoch_id)
     except Exception:
+        # Re-raise so Spark keeps the old checkpoint and retries this batch after restart.
         logger.exception(f"Error processing batch {epoch_id}")
+        raise
+    finally:
+        df.unpersist()
 
 
 def start_streaming(spark: SparkSession) -> None:

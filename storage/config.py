@@ -10,6 +10,8 @@ class StorageConfig:
     minio_access_key: str = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
     minio_secret_key: str = os.getenv("MINIO_SECRET_KEY", "minioadmin")
     minio_bucket: str = os.getenv("MINIO_BUCKET", "clickstream-lake")
+    s3_use_iam_role: bool = os.getenv("S3_USE_IAM_ROLE", "false").lower() == "true"
+    aws_region: str = os.getenv("AWS_REGION", "us-east-1")
     delta_bronze_path: str = os.getenv("DELTA_BRONZE_PATH", "/opt/spark/data/bronze")
     delta_silver_path: str = os.getenv("DELTA_SILVER_PATH", "/opt/spark/data/silver")
     delta_gold_path: str = os.getenv("DELTA_GOLD_PATH", "/opt/spark/data/gold")

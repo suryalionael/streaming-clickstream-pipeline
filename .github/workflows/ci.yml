@@ -50,10 +50,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install mypy types-python-dateutil types-pytz types-PyYAML
-          pip install -r requirements.txt 2>/dev/null || true
+          pip install -r requirements.txt
 
       - name: Run mypy
-        run: mypy producer/ spark/ dashboard/ storage/ --ignore-missing-imports || true
+        run: mypy producer/ spark/ dashboard/ storage/ --ignore-missing-imports
 
   test:
     name: Unit Tests
@@ -69,8 +69,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt 2>/dev/null || pip install pytest pytest-cov pytest-timeout
-          pip install confluent-kafka python-dateutil pytz pyyaml pandas duckdb
+          pip install -r requirements-dev.txt
 
       - name: Run core unit tests
         run: |
@@ -78,7 +77,7 @@ jobs:
 
       - name: Run all tests (excluding docker)
         run: |
-          pytest tests/ -m "not docker" -v --tb=short --timeout=60 --ignore=tests/test_transforms.py || true
+          pytest tests/ -m "not docker" -v --tb=short --timeout=60
 
   docker-build:
     name: Docker Build Verification

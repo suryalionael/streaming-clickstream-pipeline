@@ -1,0 +1,51 @@
+# EC2 overrides: Delta tables go to S3 through the instance role, so MinIO and Kafka UI are off.
+# docker compose -f docker-compose.yml -f docker-compose.aws.yml up -d --build
+
+x-lake-env: &lake-env
+  S3_USE_IAM_ROLE: "true"
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  DELTA_BRONZE_PATH: s3a://${LAKE_BUCKET}/bronze
+  DELTA_SILVER_PATH: s3a://${LAKE_BUCKET}/silver
+  DELTA_GOLD_PATH: s3a://${LAKE_BUCKET}/gold
+  DELTA_DEAD_LETTER_PATH: s3a://${LAKE_BUCKET}/dead_letter
+
+services:
+  zookeeper:
+    ports: !reset []
+
+  kafka:
+    ports: !reset []
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+
+  kafka-ui:
+    profiles: ["local"]
+
+  minio:
+    profiles: ["local"]
+
+  minio-init:
+    profiles: ["local"]
+
+  spark:
+    depends_on: !override
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: *lake-env
+      SPARK_BATCH_DURATION: 60 # 10 s batches cost about 6x more in S3 requests
+      SPARK_STARTING_OFFSETS: earliest
+    # The image's own check starts a second Spark session every 30 s.
+    healthcheck:
+      test: pgrep -f spark.main || exit 1
+      interval: 30s
+
+  dashboard:
+    ports: !override
+      - "127.0.0.1:8501:8501" # reach it with SSM port forwarding
+    environment:
+      <<: *lake-env
+      DELTA_BRONZE_PATH: s3://${LAKE_BUCKET}/bronze
+      DELTA_SILVER_PATH: s3://${LAKE_BUCKET}/silver
+      DELTA_GOLD_PATH: s3://${LAKE_BUCKET}/gold
+      DASHBOARD_REFRESH_INTERVAL: "60"

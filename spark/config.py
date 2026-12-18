@@ -23,6 +23,9 @@ class SparkConfig:
     minio_secret_key: str = os.getenv("MINIO_SECRET_KEY", "minioadmin")
     minio_bucket: str = os.getenv("MINIO_BUCKET", "clickstream-lake")
 
+    # On EC2 the instance role supplies credentials, so no endpoint or keys are set.
+    s3_use_iam_role: bool = os.getenv("S3_USE_IAM_ROLE", "false").lower() == "true"
+
     bronze_path: str = os.getenv("DELTA_BRONZE_PATH", "/opt/spark/data/bronze")
     silver_path: str = os.getenv("DELTA_SILVER_PATH", "/opt/spark/data/silver")
     gold_path: str = os.getenv("DELTA_GOLD_PATH", "/opt/spark/data/gold")
@@ -34,9 +37,13 @@ class SparkConfig:
 
     @property
     def spark_builder_config(self) -> dict[str, str]:
-        return {
+        base = {
             "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
             "spark.sql.catalog.spark_catalog": ("org.apache.spark.sql.delta.catalog.DeltaCatalog"),
+            # Cluster-sized defaults (200 and 50) flood a single machine with tiny tasks and files.
+            # shuffle.partitions is saved in the checkpoint: clear it after changing the value.
+            "spark.sql.shuffle.partitions": "4",
+            "spark.databricks.delta.snapshotPartitions": "2",
             "spark.sql.adaptive.enabled": "true",
             "spark.sql.adaptive.coalescePartitions.enabled": "true",
             "spark.sql.adaptive.skewJoin.enabled": "true",
@@ -45,6 +52,14 @@ class SparkConfig:
             "spark.databricks.delta.vacuum.parallelDelete.enabled": "true",
             "spark.databricks.delta.autoCompact.enabled": "true",
             "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem",
+        }
+        if self.s3_use_iam_role:
+            return base | {
+                "spark.hadoop.fs.s3a.aws.credentials.provider": (
+                    "com.amazonaws.auth.DefaultAWSCredentialsProviderChain"
+                ),
+            }
+        return base | {
             "spark.hadoop.fs.s3a.endpoint": self.minio_endpoint,
             "spark.hadoop.fs.s3a.access.key": self.minio_access_key,
             "spark.hadoop.fs.s3a.secret.key": self.minio_secret_key,

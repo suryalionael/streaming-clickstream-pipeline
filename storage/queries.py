@@ -18,6 +18,7 @@ class MetricsStore:
         self.db_path = db_path or config.duckdb_path
         self._connection: duckdb.DuckDBPyConnection | None = None
         self._connected = False
+        self._missing_tables = False
 
     def connect(self) -> None:
         """Connect to DuckDB database."""
@@ -34,13 +35,21 @@ class MetricsStore:
         """Initialize DuckDB schema with views over Delta Lake."""
         assert self._connection is not None
 
-        # Install and load parquet extension for Delta Lake compatibility
         try:
-            self._connection.execute("INSTALL parquet; LOAD parquet;")
-        except Exception:
-            pass
+            self._connection.execute("INSTALL delta; LOAD delta;")
+            if config.s3_use_iam_role:
+                self._connection.execute("INSTALL httpfs; LOAD httpfs; INSTALL aws; LOAD aws;")
+                self._connection.execute(
+                    f"""
+                    CREATE OR REPLACE SECRET lake (
+                        TYPE S3, PROVIDER CREDENTIAL_CHAIN, REGION '{config.aws_region}'
+                    )
+                    """
+                )
+        except Exception as e:
+            logger.warning(f"Could not set up Delta access: {e}")
 
-        # Create views over Delta Lake tables (read as Parquet)
+        self._missing_tables = False
         paths = {
             "bronze": config.delta_bronze_path,
             "silver": config.delta_silver_path,
@@ -54,13 +63,14 @@ class MetricsStore:
                 self._connection.execute(
                     f"""
                     CREATE OR REPLACE VIEW {name} AS
-                    SELECT * FROM read_parquet('{path}/*.parquet', union_by_name=true)
+                    SELECT * FROM delta_scan('{path}')
                     """
                 )
                 logger.info(f"Created view: {name} -> {path}")
             except Exception as e:
                 logger.warning(f"Could not create view {name}: {e}")
-                # Create empty table as placeholder
+                # Placeholder until Spark writes the table; query() retries it
+                self._missing_tables = True
                 self._connection.execute(
                     f"""
                     CREATE OR REPLACE VIEW {name} AS
@@ -75,6 +85,8 @@ class MetricsStore:
 
     def query(self, sql: str) -> pd.DataFrame:
         """Execute a query and return results as DataFrame."""
+        if self._missing_tables:
+            self._init_schema()
         return self.connection.execute(sql).fetchdf()
 
     # --- Dashboard Queries ---

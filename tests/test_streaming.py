@@ -25,3 +25,11 @@ class TestStreamingPipeline:
         builder_config = config.spark_builder_config
         assert "spark.hadoop.fs.s3a.endpoint" in builder_config
         assert "spark.hadoop.fs.s3a.access.key" in builder_config
+
+    def test_iam_role_mode_sets_no_static_keys(self) -> None:
+        from spark.config import SparkConfig
+
+        builder_config = SparkConfig(s3_use_iam_role=True).spark_builder_config
+        assert "spark.hadoop.fs.s3a.endpoint" not in builder_config
+        assert "spark.hadoop.fs.s3a.access.key" not in builder_config
+        assert "spark.hadoop.fs.s3a.secret.key" not in builder_config

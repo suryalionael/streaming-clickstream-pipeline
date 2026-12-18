@@ -43,7 +43,7 @@ This pipeline solves that problem by:
 
 - Ingesting ~50 events/second from a synthetic clickstream generator into Kafka
 - Processing with Spark Structured Streaming at 10-second micro-batch intervals
-- Persisting as a Delta Lake medallion (Bronze → Silver → Gold) on MinIO
+- Persisting as a Delta Lake medallion (Bronze → Silver → Gold), on S3 when deployed to AWS
 - Serving live analytics via DuckDB and a Streamlit dashboard
 
 ## Why These Technologies?
@@ -79,11 +79,10 @@ Synthetic Generator ──▶ Kafka ──▶ Spark Streaming ──▶ Delta La
 
 ### Streaming Guarantees
 
-- **At-least-once**: Delta Lake writes + checkpointing prevent data loss on restart
-- **Effectively exactly-once**: `foreachBatch` with idempotent Delta writes + Kafka offset tracking
-- **Out-of-order handling**: 10-minute watermark delay for late-arriving events; 7-day range filter drops stale data
-- **Fault tolerance**: Consumer group rebalancing on restart; spark.sql.adaptive disabled in streaming (benign warning)
-- **Dead letter queue**: Unparseable Kafka messages preserved with failure metadata for offline reprocessing
+- **Exactly-once writes**: each Delta append carries the query and batch ID, so a retried batch is skipped if it already committed
+- **Out-of-order handling**: 10-minute watermark delay for late-arriving events
+- **Fault tolerance**: Checkpointing, graceful shutdown, consumer group rebalancing
+- **Dead letter queue**: Unparseable Kafka messages preserved with failure metadata
 
 ### Trade-offs
 
@@ -92,7 +91,7 @@ Synthetic Generator ──▶ Kafka ──▶ Spark Streaming ──▶ Delta La
 | Single `foreachBatch` query for all 3 layers | Simpler checkpoint management, but all layers share the same processing cadence |
 | Delta Lake over raw Parquet | Schema evolution and ACID transactions at the cost of metadata overhead |
 | DuckDB over full warehouse | Zero-config and lightweight, but no multi-user concurrency or role-based access |
-| MinIO over cloud S3 | Reproducible local development; API-compatible, one config change to switch to AWS/GCP |
+| Local disk for dev, S3 on AWS | Nothing to pay for while developing; `docker-compose.aws.yml` switches the Delta paths to S3 |
 
 ## Services
 
@@ -229,6 +228,92 @@ pip install -r requirements-static.txt
 streamlit run dashboard/app_static.py
 ```
 
+## Running on AWS
+
+The same Compose stack runs on one EC2 instance, with the Delta tables on S3. Terraform is in [`infra/`](infra/).
+
+```
+ EC2 t3.large (Docker Compose, no inbound ports)
+ ┌──────────────────────────────────────────────┐        ┌────────────────────┐
+ │ Producer ──▶ Kafka ──▶ Spark (60 s batches) ─┼──s3a──▶│ S3: Delta tables   │
+ │                                              │        │ bronze/silver/gold │
+ │ Dashboard ◀── DuckDB delta_scan ◀────────────┼──s3────│                    │
+ └──────────────────────────────────────────────┘        └────────────────────┘
+        ▲ SSM port forwarding                     S3 access: instance role, no stored keys
+```
+
+### Screenshots
+
+Taken from the dashboard on EC2 on 2026-12-18, reading the Delta tables from S3. The events are synthetic.
+
+**Pipeline health:** row counts per layer. Bronze is ahead of Silver because a batch was still being written.
+
+![Pipeline health page showing 112,071 Bronze rows and 109,075 Silver rows](docs/images/aws-infrastructure.png)
+
+**Conversion funnel** for the latest batch:
+
+![Conversion funnel from page views to purchases](docs/images/aws-funnel.png)
+
+**Traffic by country and source:**
+
+![World map of visits and a chart of traffic sources](docs/images/aws-geography.png)
+
+### Deploy
+
+```bash
+cd infra
+terraform init
+terraform apply -var alert_email=you@example.com   # budget alarm at 80% of $10/month
+$(terraform output -raw dashboard_tunnel)          # then open http://localhost:8501
+```
+
+The tunnel needs the AWS CLI and its Session Manager plugin. The instance terminates itself after 3 hours (`max_hours`), so a forgotten demo can't run up a bill.
+
+**AWS Academy Learner Lab:** labs block creating IAM roles and block a read that Terraform's bucket resource makes, so use the lab's own role and create the bucket first. This works from CloudShell:
+
+```bash
+export TF_VAR_bucket_name=clickstream-lake-$RANDOM$RANDOM TF_VAR_instance_profile_name=LabInstanceProfile
+aws s3 mb s3://$TF_VAR_bucket_name
+terraform apply
+```
+
+### Tear down
+
+```bash
+terraform destroy
+aws s3 rb --force s3://$TF_VAR_bucket_name   # Learner Lab only
+```
+
+### Cost
+
+us-east-1 on-demand list prices, estimated rather than billed:
+
+| Item | Per day if left on |
+|---|---|
+| t3.large | $2.00 |
+| Public IPv4 | $0.12 |
+| 30 GB gp3 disk | $0.08 |
+| S3 storage and requests | under $1 |
+
+A 3-hour demo costs about $0.30.
+
+### What was tested
+
+Run on AWS on 2026-12-18 at about 50 events/s:
+
+- Spark was force-killed between the Silver and Gold writes of a batch, then restarted. Afterwards the committed Kafka offsets and the Silver table both held 88,525 events, with no duplicates.
+- Batches take 42-54 s, inside the 60 s trigger. The first runs fell behind because Spark and Delta default to 200 and 50 partitions, which are sized for clusters.
+
+Not yet run on AWS: the IAM role and budget alarm (the lab account was used without them) and the tag deploy in [`deploy.yml`](.github/workflows/deploy.yml), which needs a GitHub OIDC role.
+
+### What I would change at scale
+
+- **Kafka:** MSK or a 3-broker cluster. One broker means one disk failure loses unprocessed events.
+- **Spark:** EMR Serverless or EMR on EKS, with checkpoints on S3 so a new machine can resume.
+- **Gold tables:** `MERGE` by window. Today each batch appends partial windows, so summing `unique_users` across rows counts some people twice.
+- **Table upkeep:** scheduled `OPTIMIZE` and `VACUUM`.
+- **Queries:** Athena through a Glue catalog once more than one person needs access.
+
 ## Testing
 
 ```bash
@@ -246,9 +331,9 @@ make compose-smoke
 
 | Suite | Tests | Scope |
 |---|---|---|
-| Unit | 44 | State machine, event validation, JSON serialization |
-| Edge case | 18 | Malformed JSON, nulls, duplicates, empty batches, late data, schema evolution |
-| Spark integration | 6 | Silver/Gold transforms with SparkSession |
+| Unit | 44 | State machine, validation, serialization |
+| Edge case | 18 | Malformed JSON, nulls, duplicates, schema evolution |
+| Spark integration | 6 | Placeholders, skipped for now |
 | Docker smoke | 6 | Service health, end-to-end pipeline |
 
 ## Code Quality
