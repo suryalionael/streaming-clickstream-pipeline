@@ -245,19 +245,23 @@ The same Compose stack runs on one EC2 instance, with the Delta tables on S3. Te
 
 ### Screenshots
 
-Taken from the dashboard on EC2 on 2026-12-18, reading the Delta tables from S3. The events are synthetic. They predate two fixes: Gold now keeps one row per window, and the generator produces more purchases, so a new run shows fewer Gold rows and higher conversion.
+Taken from the dashboard on EC2 on 2026-12-18 after about 30 minutes of data, reading the Delta tables from S3. The events are synthetic, from 1,000 simulated users.
 
-**Pipeline health:** row counts per layer. Bronze is ahead of Silver because a batch was still being written.
+**Overview:**
 
-![Pipeline health page showing 112,071 Bronze rows and 109,075 Silver rows](docs/images/aws-infrastructure.png)
+![Overview page: 49.8 events per second, 1,000 active users, 90,666 events and 54 purchases](docs/images/aws-overview.png)
 
-**Conversion funnel** for the latest batch:
+**Pipeline health:** Bronze and Silver hold the same 96,645 events, and Gold has one funnel row per 5-minute window.
+
+![Pipeline health page showing row counts for each Delta table](docs/images/aws-infrastructure.png)
+
+**Conversion funnel** for the current window:
 
 ![Conversion funnel from page views to purchases](docs/images/aws-funnel.png)
 
-**Traffic by country and source:**
+**Products:**
 
-![World map of visits and a chart of traffic sources](docs/images/aws-geography.png)
+![Top products by revenue and by conversion rate](docs/images/aws-products.png)
 
 ### Deploy
 
@@ -270,7 +274,7 @@ $(terraform output -raw dashboard_tunnel)          # then open http://localhost:
 
 The tunnel needs the AWS CLI and its Session Manager plugin. The instance terminates itself after 3 hours (`max_hours`), so a forgotten demo can't run up a bill.
 
-**AWS Academy Learner Lab:** labs block creating IAM roles and block a read that Terraform's bucket resource makes, so use the lab's own role and create the bucket first. This works from CloudShell:
+**AWS Academy Learner Lab:** labs restrict creating IAM roles and block a read that Terraform's bucket resource makes, so use the lab's own role and create the bucket first. This works from CloudShell:
 
 ```bash
 export TF_VAR_bucket_name=clickstream-lake-$RANDOM$RANDOM TF_VAR_instance_profile_name=LabInstanceProfile
@@ -302,10 +306,10 @@ A 3-hour demo costs about $0.30.
 
 Run on AWS on 2026-12-18 at about 50 events/s:
 
-- Spark was force-killed between the Silver and Gold writes of a batch, then restarted. Afterwards the committed Kafka offsets and the Silver table both held 88,525 events, with no duplicates.
-- Batches take 42-54 s, inside the 60 s trigger. The first runs fell behind because Spark and Delta default to 200 and 50 partitions, which are sized for clusters.
-
-Those timings are from before Gold was changed to recount whole windows from Silver. That version is tested locally only: 40,000 generated events in 14 batches, with the Overview totals matching a separate count in plain Python. Batch time on AWS needs measuring again.
+- **Crash recovery:** Spark was force-killed between the Silver and Gold writes of a batch, then restarted. Afterwards the committed Kafka offsets and the Silver table both held 88,525 events, with no duplicates. This was before Gold was changed to replace whole windows.
+- **Batch time:** 14 batches in a row took 42-57 s, inside the 60 s trigger. Catch-up batches of 10,000 events, over three times the normal size, took no longer. Earlier runs fell behind because Spark and Delta default to 200 and 50 partitions, which are sized for clusters.
+- **Correct totals:** compared window by window during the run, Gold matched Silver exactly.
+- **A bug only a live run found:** an event that landed on a whole second had no fraction in its timestamp, which Spark's fixed format rejected, so the same batch failed on every retry. After the fix was deployed, the pipeline resumed from its checkpoint and cleared the 12-minute backlog with no duplicates. Unreadable times now go to the dead-letter table.
 
 Not yet run on AWS: the IAM role and budget alarm (the lab account was used without them) and the tag deploy in [`deploy.yml`](.github/workflows/deploy.yml), which needs a GitHub OIDC role.
 
@@ -336,7 +340,7 @@ make compose-smoke
 |---|---|---|
 | Unit | 46 | State machine, validation, serialization |
 | Edge case | 17 | Malformed JSON, nulls, duplicates, schema evolution |
-| Spark integration | 4 | Real Spark and Delta: windows across batches, dead letters, dashboard totals (needs Java 17) |
+| Spark integration | 5 | Real Spark and Delta: windows across batches, dead letters, odd timestamps, dashboard totals (needs Java 17) |
 | Docker smoke | 6 | Service health, end-to-end pipeline |
 
 ## Code Quality
