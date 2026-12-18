@@ -3,7 +3,7 @@
 import logging
 import sys
 
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from spark.config import config
@@ -216,6 +216,11 @@ def write_to_gold(df: DataFrame, epoch_id: int) -> None:
     logger.info("Gold write complete", extra={"epoch_id": epoch_id, "first_window": first_window})
 
 
+def is_usable(event: Column) -> Column:
+    """True if the message parsed and has an ID and a readable time."""
+    return event["event_id"].isNotNull() & F.to_timestamp(event["event_time"]).isNotNull()
+
+
 def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
     """Process each micro-batch for all layers in a single pass."""
     df = df.persist()  # every count and write below would otherwise re-read Kafka
@@ -236,8 +241,8 @@ def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
             F.col("timestamp").alias("kafka_timestamp"),
         )
 
-        valid = parsed.filter(F.col("event.event_id").isNotNull())
-        invalid = parsed.filter(F.col("event.event_id").isNull())
+        valid = parsed.filter(is_usable(F.col("event")))
+        invalid = parsed.filter(~is_usable(F.col("event")))
 
         invalid_count = invalid.count()
         if invalid_count > 0:
@@ -246,7 +251,7 @@ def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
                 extra={"epoch_id": epoch_id, "count": invalid_count},
             )
             parsed_event = F.from_json(F.col("value").cast("string"), clickstream_schema)
-            write_to_dead_letter(df.filter(parsed_event["event_id"].isNull()), epoch_id)
+            write_to_dead_letter(df.filter(~is_usable(parsed_event)), epoch_id)
 
         if valid.count() == 0:
             return

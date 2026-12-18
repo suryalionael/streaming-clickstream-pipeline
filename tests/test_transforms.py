@@ -109,6 +109,16 @@ def test_dead_letter_gets_only_bad_messages(spark, lake):
     assert spark.read.format("delta").load(f"{lake}/silver").count() == 3
 
 
+def test_odd_event_times_do_not_block_the_batch(spark, lake):
+    whole_second = event("1", "ana") | {"event_time": WINDOW.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    unreadable = event("2", "ben") | {"event_time": "yesterday"}
+    run_batch(spark, 0, [whole_second, unreadable, event("3", "cat")])
+
+    silver = spark.read.format("delta").load(f"{lake}/silver").collect()
+    assert sorted(r.event_id for r in silver) == ["1", "3"]
+    assert spark.read.format("delta").load(f"{lake}/dead_letter").count() == 1
+
+
 def test_dashboard_numbers(spark, lake):
     from storage.queries import MetricsStore
 

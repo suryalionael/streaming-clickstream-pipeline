@@ -7,14 +7,12 @@ from spark.schemas import VALID_EVENT_TYPES
 
 
 def parse_event_time(df: DataFrame) -> DataFrame:
-    """Parse event_time string to timestamp."""
-    return df.withColumn(
-        "event_timestamp",
-        F.to_timestamp(
-            F.regexp_replace(F.col("event_time"), r"\.\d+Z$", ""),
-            "yyyy-MM-dd'T'HH:mm:ss",
-        ),
-    )
+    """Parse event_time string to timestamp.
+
+    No format string: Python drops the fraction on whole seconds, and a fixed format
+    raises on that instead of returning null.
+    """
+    return df.withColumn("event_timestamp", F.to_timestamp("event_time"))
 
 
 def add_partition_columns(df: DataFrame) -> DataFrame:
