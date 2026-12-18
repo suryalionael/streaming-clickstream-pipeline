@@ -104,6 +104,7 @@ def compute_funnel_metrics(
             F.col("hour"),
         )
         .agg(
+            F.count("*").alias("total_events"),
             F.count(F.when(F.col("event_type") == "page_view", 1)).alias("page_views"),
             F.count(F.when(F.col("event_type") == "product_view", 1)).alias("product_views"),
             F.count(F.when(F.col("event_type") == "add_to_cart", 1)).alias("add_to_carts"),
@@ -116,9 +117,9 @@ def compute_funnel_metrics(
             F.avg(F.when(F.col("event_type") == "add_to_cart", F.col("cart_value"))).alias(
                 "avg_cart_value"
             ),
-            F.sum(F.when(F.col("event_type") == "purchase", F.col("cart_value"))).alias(
-                "total_revenue"
-            ),
+            F.sum(
+                F.when(F.col("event_type") == "purchase", F.col("cart_value")).otherwise(0.0)
+            ).alias("total_revenue"),
         )
         .withColumn(
             "conversion_rate",
@@ -135,7 +136,8 @@ def compute_funnel_metrics(
         )
         .withColumn(
             "events_per_second",
-            (F.col("page_views") + F.col("product_views") + F.col("add_to_carts")) / 300.0,
+            F.col("total_events")
+            / (F.unix_timestamp("window.end") - F.unix_timestamp("window.start")),
         )
         .withColumn("window_start", F.col("window.start").cast("string"))
         .withColumn("window_end", F.col("window.end").cast("string"))
@@ -167,7 +169,9 @@ def compute_product_performance(
             ),
             F.count(F.when(F.col("event_type") == "add_to_cart", 1)).alias("add_to_carts"),
             F.count(F.when(F.col("event_type") == "purchase", 1)).alias("purchases"),
-            F.sum(F.when(F.col("event_type") == "purchase", F.col("cart_value"))).alias("revenue"),
+            F.sum(
+                F.when(F.col("event_type") == "purchase", F.col("cart_value")).otherwise(0.0)
+            ).alias("revenue"),
         )
         .withColumn(
             "conversion_rate",
@@ -201,7 +205,9 @@ def compute_traffic_analytics(
             F.count("*").alias("visits"),
             F.countDistinct("user_id").alias("users"),
             F.count(F.when(F.col("event_type") == "purchase", 1)).alias("purchases"),
-            F.sum(F.when(F.col("event_type") == "purchase", F.col("cart_value"))).alias("revenue"),
+            F.sum(
+                F.when(F.col("event_type") == "purchase", F.col("cart_value")).otherwise(0.0)
+            ).alias("revenue"),
         )
         .withColumn(
             "conversion_rate",

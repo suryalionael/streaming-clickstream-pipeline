@@ -86,6 +86,9 @@ class ClickstreamGenerator:
             operating_system=operating_system,
             experiment_group=random.choice(self.config.experiment_groups),
             is_logged_in=random.random() < 0.6,
+            # Decided once per session: rolling it per event made purchases almost impossible
+            is_converting=random.random()
+            < self.config.conversion_rate + source_info["conversion_bonus"],
         )
         self.sessions[user_id] = session
         return session
@@ -240,16 +243,6 @@ class ClickstreamGenerator:
         ):
             return None
 
-        # Compute conversion probability with traffic source bonus
-        source_info = next(
-            (s for s in self.config.traffic_sources if s["source"] == session.traffic_source),
-            None,
-        )
-        effective_conversion = self.config.conversion_rate + (
-            source_info["conversion_bonus"] if source_info else 0.0
-        )
-        is_converting = random.random() < effective_conversion
-
         # First event in session is always page_view
         if not session.events:
             event = ClickstreamEvent.create(
@@ -273,7 +266,7 @@ class ClickstreamGenerator:
 
         # State machine transition from last event
         last_event_type = session.events[-1].event_type
-        next_type = self._transition_event_type(last_event_type, is_converting)
+        next_type = self._transition_event_type(last_event_type, session.is_converting)
 
         if next_type is None:
             return None

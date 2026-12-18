@@ -201,6 +201,7 @@ services:
       DUCKDB_PATH: /app/data/metrics.duckdb
     volumes:
       - dashboard-data:/app/data
+      - spark-data:/opt/spark/app/data:ro
     logging: *default-logging
 
 volumes:

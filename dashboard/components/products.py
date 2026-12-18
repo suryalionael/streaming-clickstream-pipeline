@@ -66,7 +66,7 @@ def render_products(products_df: pd.DataFrame, categories_df: pd.DataFrame) -> N
                 yaxis={"categoryorder": "total ascending"},
                 xaxis_title="Conversion Rate",
                 yaxis_title="",
-                xaxis_tickformat=".0%",
+                xaxis_tickformat=".1%",
             )
             st.plotly_chart(fig, use_container_width=True)
         else:

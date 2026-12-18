@@ -24,7 +24,6 @@ def render_geography(
                 hover_name="country",
                 hover_data={
                     "total_visits": ":,",
-                    "total_users": ":,",
                     "total_revenue": ":,.2f",
                     "total_purchases": ":,",
                 },
@@ -80,7 +79,7 @@ def render_geography(
                 y="conversion_rate_pct",
                 title="Conversion Rate by Source",
                 color="traffic_source",
-                text_auto=".1f",
+                text_auto=".2f",
             )
             fig.update_layout(height=350, yaxis_title="Conversion Rate (%)")
             st.plotly_chart(fig, use_container_width=True)

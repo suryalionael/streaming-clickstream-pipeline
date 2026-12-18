@@ -15,6 +15,7 @@ class StorageConfig:
     delta_bronze_path: str = os.getenv("DELTA_BRONZE_PATH", "/opt/spark/data/bronze")
     delta_silver_path: str = os.getenv("DELTA_SILVER_PATH", "/opt/spark/data/silver")
     delta_gold_path: str = os.getenv("DELTA_GOLD_PATH", "/opt/spark/data/gold")
+    delta_dead_letter_path: str = os.getenv("DELTA_DEAD_LETTER_PATH", "/opt/spark/data/dead_letter")
     duckdb_path: str = os.getenv("DUCKDB_PATH", "/opt/dashboard/data/metrics.duckdb")
     dashboard_refresh_interval: int = int(os.getenv("DASHBOARD_REFRESH_INTERVAL", "5"))
 

@@ -166,39 +166,54 @@ def write_to_silver(df: DataFrame, epoch_id: int) -> None:
     logger.info("Silver write complete", extra={"epoch_id": epoch_id, "records": df.count()})
 
 
-def write_to_gold(df: DataFrame, epoch_id: int) -> None:
-    """Compute aggregates and write to Gold layer."""
-    batch_df = df.transform(parse_event_time)
-    batch_df = batch_df.transform(drop_oos_range)
-    batch_df = batch_df.transform(add_date_columns)
-    batch_df = batch_df.transform(add_event_flags)
-    batch_df = batch_df.transform(clean_and_enrich)
-    batch_df = batch_df.transform(add_partition_columns)
-
-    window_duration = f"{config.window_interval} minutes"
-    slide_duration = f"{config.window_interval} minutes"
-
-    funnel_df = compute_funnel_metrics(batch_df, window_duration, slide_duration)
-    if funnel_df.count() > 0:
-        append_delta(funnel_df, f"{config.gold_path}/funnel_metrics", epoch_id)
-
-    product_df = compute_product_performance(batch_df, window_duration)
-    if product_df.count() > 0:
-        append_delta(product_df, f"{config.gold_path}/product_performance", epoch_id)
-
-    traffic_df = compute_traffic_analytics(batch_df, window_duration)
-    if traffic_df.count() > 0:
-        append_delta(traffic_df, f"{config.gold_path}/traffic_analytics", epoch_id)
-
-    logger.info(
-        "Gold write complete",
-        extra={
-            "epoch_id": epoch_id,
-            "funnel_records": funnel_df.count(),
-            "product_records": product_df.count(),
-            "traffic_records": traffic_df.count(),
-        },
+def replace_windows(df: DataFrame, path: str, first_window: str) -> None:
+    """Replace every Gold row from first_window onwards, so each window has one row per key."""
+    (
+        df.write.format("delta")
+        .mode("overwrite")
+        .option("replaceWhere", f"window_start >= '{first_window}'")
+        .partitionBy("year", "month", "day", "hour")
+        .save(path)
     )
+
+
+def write_to_gold(df: DataFrame, epoch_id: int) -> None:
+    """Recompute the windows this batch touched from Silver and replace them in Gold.
+
+    A window spans several batches. Distinct users can't be added up across batches,
+    so each window is recounted from all of its Silver events. Must run after Silver.
+    """
+    window_duration = f"{config.window_interval} minutes"
+    first_row = (
+        df.transform(parse_event_time)
+        .transform(drop_oos_range)
+        .select(F.window("event_timestamp", window_duration).start.alias("start"))
+        .agg(F.min("start").cast("string").alias("first_window"))
+        .first()
+    )
+    if first_row is None or first_row["first_window"] is None:
+        return
+    first_window = first_row["first_window"]
+
+    # A very late event widens this range, up to the 7 days drop_oos_range allows.
+    events = (
+        df.sparkSession.read.format("delta")
+        .load(config.silver_path)
+        .filter(F.col("event_timestamp") >= F.lit(first_window).cast("timestamp"))
+        .persist()
+    )
+    try:
+        tables = {
+            "funnel_metrics": compute_funnel_metrics(events, window_duration, window_duration),
+            "product_performance": compute_product_performance(events, window_duration),
+            "traffic_analytics": compute_traffic_analytics(events, window_duration),
+        }
+        for name, table in tables.items():
+            replace_windows(table, f"{config.gold_path}/{name}", first_window)
+    finally:
+        events.unpersist()
+
+    logger.info("Gold write complete", extra={"epoch_id": epoch_id, "first_window": first_window})
 
 
 def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
@@ -230,7 +245,8 @@ def foreach_batch_all(df: DataFrame, epoch_id: int) -> None:
                 "Invalid messages found, routing to dead letter",
                 extra={"epoch_id": epoch_id, "count": invalid_count},
             )
-            write_to_dead_letter(df, epoch_id)
+            parsed_event = F.from_json(F.col("value").cast("string"), clickstream_schema)
+            write_to_dead_letter(df.filter(parsed_event["event_id"].isNull()), epoch_id)
 
         if valid.count() == 0:
             return

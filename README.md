@@ -80,6 +80,7 @@ Synthetic Generator ──▶ Kafka ──▶ Spark Streaming ──▶ Delta La
 ### Streaming Guarantees
 
 - **Exactly-once writes**: each Delta append carries the query and batch ID, so a retried batch is skipped if it already committed
+- **One Gold row per window**: each batch recounts the windows it touched from Silver and replaces them, so distinct users are never double-counted
 - **Out-of-order handling**: 10-minute watermark delay for late-arriving events
 - **Fault tolerance**: Checkpointing, graceful shutdown, consumer group rebalancing
 - **Dead letter queue**: Unparseable Kafka messages preserved with failure metadata
@@ -244,7 +245,7 @@ The same Compose stack runs on one EC2 instance, with the Delta tables on S3. Te
 
 ### Screenshots
 
-Taken from the dashboard on EC2 on 2026-12-18, reading the Delta tables from S3. The events are synthetic.
+Taken from the dashboard on EC2 on 2026-12-18, reading the Delta tables from S3. The events are synthetic. They predate two fixes: Gold now keeps one row per window, and the generator produces more purchases, so a new run shows fewer Gold rows and higher conversion.
 
 **Pipeline health:** row counts per layer. Bronze is ahead of Silver because a batch was still being written.
 
@@ -304,13 +305,15 @@ Run on AWS on 2026-12-18 at about 50 events/s:
 - Spark was force-killed between the Silver and Gold writes of a batch, then restarted. Afterwards the committed Kafka offsets and the Silver table both held 88,525 events, with no duplicates.
 - Batches take 42-54 s, inside the 60 s trigger. The first runs fell behind because Spark and Delta default to 200 and 50 partitions, which are sized for clusters.
 
+Those timings are from before Gold was changed to recount whole windows from Silver. That version is tested locally only: 40,000 generated events in 14 batches, with the Overview totals matching a separate count in plain Python. Batch time on AWS needs measuring again.
+
 Not yet run on AWS: the IAM role and budget alarm (the lab account was used without them) and the tag deploy in [`deploy.yml`](.github/workflows/deploy.yml), which needs a GitHub OIDC role.
 
 ### What I would change at scale
 
 - **Kafka:** MSK or a 3-broker cluster. One broker means one disk failure loses unprocessed events.
 - **Spark:** EMR Serverless or EMR on EKS, with checkpoints on S3 so a new machine can resume.
-- **Gold tables:** `MERGE` by window. Today each batch appends partial windows, so summing `unique_users` across rows counts some people twice.
+- **Gold tables:** each batch rereads its windows from Silver, and a very late event widens that range to every window since. At higher volume I would use approximate distinct counts (HyperLogLog sketches) that can be merged.
 - **Table upkeep:** scheduled `OPTIMIZE` and `VACUUM`.
 - **Queries:** Athena through a Glue catalog once more than one person needs access.
 
@@ -331,9 +334,9 @@ make compose-smoke
 
 | Suite | Tests | Scope |
 |---|---|---|
-| Unit | 44 | State machine, validation, serialization |
-| Edge case | 18 | Malformed JSON, nulls, duplicates, schema evolution |
-| Spark integration | 6 | Placeholders, skipped for now |
+| Unit | 46 | State machine, validation, serialization |
+| Edge case | 17 | Malformed JSON, nulls, duplicates, schema evolution |
+| Spark integration | 4 | Real Spark and Delta: windows across batches, dead letters, dashboard totals (needs Java 17) |
 | Docker smoke | 6 | Service health, end-to-end pipeline |
 
 ## Code Quality

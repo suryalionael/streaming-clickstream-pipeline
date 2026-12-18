@@ -48,4 +48,5 @@ services:
       DELTA_BRONZE_PATH: s3://${LAKE_BUCKET}/bronze
       DELTA_SILVER_PATH: s3://${LAKE_BUCKET}/silver
       DELTA_GOLD_PATH: s3://${LAKE_BUCKET}/gold
+      DELTA_DEAD_LETTER_PATH: s3://${LAKE_BUCKET}/dead_letter
       DASHBOARD_REFRESH_INTERVAL: "60"

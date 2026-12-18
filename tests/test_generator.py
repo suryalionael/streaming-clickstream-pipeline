@@ -146,6 +146,14 @@ class TestClickstreamGenerator:
         total_conversion_events = add_to_cart_count + checkout_count + purchase_count
         assert total_conversion_events > 0, f"No conversion events found. Types: {type_counts}"
 
+    def test_purchases_track_conversion_rate(self) -> None:
+        """A few sessions buy. Some set to convert still leave early, so it's below 5%."""
+        random.seed(42)
+        events = ClickstreamGenerator(GeneratorConfig(conversion_rate=0.05)).generate_batch(40000)
+        sessions = {e.session_id for e in events}
+        buyers = {e.session_id for e in events if e.event_type == "purchase"}
+        assert 0.004 < len(buyers) / len(sessions) < 0.08
+
     def test_session_management(self, generator: ClickstreamGenerator) -> None:
         """Test that sessions are properly created and managed."""
         user_id = "user_000001"

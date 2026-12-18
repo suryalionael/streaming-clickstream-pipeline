@@ -124,8 +124,7 @@ def _render_config_section() -> None:
         )
 
     with st.expander("Architecture Reference", expanded=False):
-        st.markdown(
-            """
+        st.markdown("""
         ```
         Generator → Kafka → Spark Streaming → Bronze → Silver → Gold → DuckDB → Dashboard
         ```
@@ -135,8 +134,7 @@ def _render_config_section() -> None:
         - **Window interval**: 5 minutes
         - **Kafka partitions**: 6
         - **Dead-letter path**: configured per environment
-        """
-        )
+        """)
 
 
 def _render_footer() -> None:
@@ -200,7 +198,7 @@ def render_infrastructure(store: MetricsStore | None = None) -> None:
     _status_card(
         "Dead Letter",
         f"{health.get('dead_letter_count', 0):,} rows",
-        HEALTHY,
+        HEALTHY if health.get("dead_letter_count", 0) == 0 else WARNING,
         "invalid messages routed here",
     )
 
@@ -212,14 +210,9 @@ def render_infrastructure(store: MetricsStore | None = None) -> None:
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.metric("Events / Second", f"{eps:.1f}")
+        st.metric("Peak Events / Second", f"{eps:.1f}")
     with col2:
-        total_events = (
-            health.get("bronze_count", 0)
-            + health.get("silver_count", 0)
-            + health.get("gold_funnel_count", 0)
-        )
-        st.metric("Total Events in Lake", f"{total_events:,}")
+        st.metric("Events in Silver", f"{health.get('silver_count', 0):,}")
     with col3:
         total_gold = (
             health.get("gold_funnel_count", 0)

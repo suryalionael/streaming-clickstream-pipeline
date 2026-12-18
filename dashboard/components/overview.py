@@ -70,18 +70,29 @@ def render_overview(
 
     kpi_cols = st.columns(4)
 
-    trace_data: list[float] = []
+    # Each sparkline plots its own metric per 5-minute window
+    trace_columns = {
+        "Events/sec": "events_per_second",
+        "Active Sessions": "sessions",
+        "Active Users": "unique_users",
+        "Today Revenue": "total_revenue",
+        "Conversion Rate": "conversion_rate",
+        "Total Events": "total_events",
+        "Purchases Today": "purchases",
+    }
+    traces: dict[str, list[float]] = {}
     if timeseries_df is not None and not timeseries_df.empty:
-        trace_data = timeseries_df["events_per_second"].tolist()[-30:]
+        recent = timeseries_df.tail(30)
+        traces = {label: recent[col].tolist() for label, col in trace_columns.items()}
 
     kpis = [
-        ("Events/sec", metrics.get("events_per_second", 0), "", "{:.1f}", "#1f77b4"),
-        ("Active Sessions", metrics.get("active_sessions", 0), "", "{:,}", "#ff7f0e"),
-        ("Active Users", metrics.get("active_users", 0), "", "{:,}", "#2ca02c"),
-        ("Today Revenue", metrics.get("today_revenue", 0), "$", "${:,.2f}", "#d62728"),
+        ("Events/sec", metrics.get("events_per_second", 0), "{:.1f}", "#1f77b4"),
+        ("Active Sessions", metrics.get("active_sessions", 0), "{:,}", "#ff7f0e"),
+        ("Active Users", metrics.get("active_users", 0), "{:,}", "#2ca02c"),
+        ("Today Revenue", metrics.get("today_revenue", 0), "${:,.2f}", "#d62728"),
     ]
 
-    for col, (label, value, prefix, fmt, color) in zip(kpi_cols, kpis, strict=False):
+    for col, (label, value, fmt, color) in zip(kpi_cols, kpis, strict=False):
         with col:
             curr_val = float(value)
             prev_val = float(
@@ -91,12 +102,12 @@ def render_overview(
 
             st.metric(
                 label=label,
-                value=f"{prefix}{fmt.format(value)}",
+                value=fmt.format(value),
                 delta=f"{arrow} {abs(curr_val - prev_val):.1f}" if prev_val > 0 else None,
             )
-            if trace_data:
+            if label in traces:
                 st.plotly_chart(
-                    _sparkline_fig(trace_data, color),
+                    _sparkline_fig(traces[label], color),
                     use_container_width=True,
                     key=f"sparkline_{label.lower().replace(' ', '_')}",
                 )
@@ -119,9 +130,9 @@ def render_overview(
                 value=fmt.format(value),
                 delta=f"{arrow} {abs(curr_val - prev_val):.1f}" if prev_val > 0 else None,
             )
-            if trace_data:
+            if label in traces:
                 st.plotly_chart(
-                    _sparkline_fig(trace_data, color),
+                    _sparkline_fig(traces[label], color),
                     use_container_width=True,
                     key=f"sparkline_{label.lower().replace(' ', '_')}",
                 )

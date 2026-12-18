@@ -88,6 +88,7 @@ funnel_metrics_schema = StructType(
     [
         StructField("window_start", StringType(), False),
         StructField("window_end", StringType(), False),
+        StructField("total_events", IntegerType(), False),
         StructField("page_views", IntegerType(), False),
         StructField("product_views", IntegerType(), False),
         StructField("add_to_carts", IntegerType(), False),

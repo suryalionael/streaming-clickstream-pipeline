@@ -134,6 +134,7 @@ class SessionState:
     current_category: str | None = None
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     has_purchased: bool = False
+    is_converting: bool = False
     traffic_source: str = "direct"
     campaign: str = "organic"
     country: str = "United States"

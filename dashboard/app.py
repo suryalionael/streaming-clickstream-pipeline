@@ -1,7 +1,6 @@
 """Streamlit dashboard main application for clickstream analytics."""
 
 import logging
-import time
 
 import streamlit as st
 
@@ -98,7 +97,7 @@ def _render_dashboard_page(page: str, store: MetricsStore) -> None:
             render_geography(geo_df, source_df, device_df)
 
         elif page == "Products":
-            products_df = store.get_top_products(20)
+            products_df = store.get_top_products(1000)
             categories_df = store.get_top_categories()
             render_products(products_df, categories_df)
 
@@ -109,21 +108,26 @@ def _render_dashboard_page(page: str, store: MetricsStore) -> None:
         st.error("An unexpected error occurred. The pipeline may still be initializing.")
 
 
-def main() -> None:
+# A fragment finishes each run before waiting, so Streamlit clears the previous page's charts.
+@st.fragment(run_every=config.refresh_interval)
+def render_live_page(page: str) -> None:
     store = initialize_store()
     if store is None:
-        st.stop()
+        return
+    try:
+        _render_dashboard_page(page, store)
+    finally:
+        store.close()
 
+
+def main() -> None:
     page = render_sidebar()
 
     st.title(config.page_title)
     st.markdown("*Real-time e-commerce clickstream analytics*")
     st.divider()
 
-    _render_dashboard_page(page, store)
-
-    time.sleep(config.refresh_interval)
-    st.rerun()
+    render_live_page(page)
 
 
 if __name__ == "__main__":

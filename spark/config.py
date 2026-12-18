@@ -40,6 +40,8 @@ class SparkConfig:
         base = {
             "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
             "spark.sql.catalog.spark_catalog": ("org.apache.spark.sql.delta.catalog.DeltaCatalog"),
+            # Gold window_start strings and the dashboard's "today" filter are both UTC
+            "spark.sql.session.timeZone": "UTC",
             # Cluster-sized defaults (200 and 50) flood a single machine with tiny tasks and files.
             # shuffle.partitions is saved in the checkpoint: clear it after changing the value.
             "spark.sql.shuffle.partitions": "4",
