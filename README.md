@@ -211,7 +211,7 @@ streaming-clickstream-pipeline/
 │   ├── producer/Dockerfile
 │   ├── spark/Dockerfile
 │   └── dashboard/Dockerfile
-├── tests/              # Test suite (74 tests)
+├── tests/              # Test suite (79 tests)
 ├── docs/               # Documentation
 ├── docker-compose.yml  # 7-service orchestration
 ├── Makefile            # Development commands
@@ -334,11 +334,11 @@ make test-cov
 make compose-smoke
 ```
 
-**Test Coverage**: 74 tests across unit, edge case, Spark integration, and Docker smoke suites.
+**Test Coverage**: 79 tests across unit, edge case, Spark integration, and Docker smoke suites.
 
 | Suite | Tests | Scope |
 |---|---|---|
-| Unit | 46 | State machine, validation, serialization |
+| Unit | 51 | State machine, validation, serialization |
 | Edge case | 17 | Malformed JSON, nulls, duplicates, schema evolution |
 | Spark integration | 5 | Real Spark and Delta: windows across batches, dead letters, odd timestamps, dashboard totals (needs Java 17) |
 | Docker smoke | 6 | Service health, end-to-end pipeline |
@@ -359,8 +359,10 @@ GitHub Actions automatically runs on every push:
 - Black formatting check
 - isort import check
 - mypy strict type checking
-- Unit tests (44 + 18)
+- Unit, edge-case and Spark tests
 - Docker build verification
+
+Pushing a `v*` tag also runs [`deploy.yml`](.github/workflows/deploy.yml). Its deploy job is skipped until the `AWS_DEPLOY_ROLE_ARN` repository variable is set.
 
 ## Configuration
 
