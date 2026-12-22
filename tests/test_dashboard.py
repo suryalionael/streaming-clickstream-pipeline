@@ -1,6 +1,8 @@
 """Tests for the dashboard module."""
 
 import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
 
 
 class TestDashboardComponents:
@@ -104,3 +106,10 @@ class TestMetricsStore:
         store.close()
         # Should not raise when closing twice
         store.close()
+
+
+@pytest.mark.parametrize("page", ["Overview", "Traffic", "Funnel", "Geography", "Products"])
+def test_static_dashboard_page_renders(page: str) -> None:
+    app = AppTest.from_file("../dashboard/app_static.py", default_timeout=30).run()
+    app.sidebar.radio[0].set_value(page).run()
+    assert not app.exception

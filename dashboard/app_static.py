@@ -51,7 +51,12 @@ def _funnel_ordered(funnel_df: pd.DataFrame) -> pd.DataFrame:
 def _timeseries_ordered(funnel_df: pd.DataFrame) -> pd.DataFrame:
     if funnel_df.empty:
         return funnel_df
-    return funnel_df.sort_values("window_start", ascending=True).head(200)
+    ordered = funnel_df.sort_values("window_start", ascending=True).head(200)
+    if "total_events" not in ordered:  # sample snapshots don't have this column
+        ordered = ordered.assign(
+            total_events=ordered["page_views"] + ordered["product_views"] + ordered["add_to_carts"]
+        )
+    return ordered
 
 
 def _live_metrics(funnel_df: pd.DataFrame) -> dict[str, float | int]:
@@ -104,11 +109,15 @@ def _top_products(products_df: pd.DataFrame, limit: int = 20) -> pd.DataFrame:
 def _top_categories(products_df: pd.DataFrame) -> pd.DataFrame:
     if products_df.empty:
         return products_df
-    grouped = products_df.dropna(subset=["category"]).groupby("category", as_index=False).agg(
-        total_views=("views", "sum"),
-        total_carts=("add_to_carts", "sum"),
-        total_purchases=("purchases", "sum"),
-        total_revenue=("revenue", "sum"),
+    grouped = (
+        products_df.dropna(subset=["category"])
+        .groupby("category", as_index=False)
+        .agg(
+            total_views=("views", "sum"),
+            total_carts=("add_to_carts", "sum"),
+            total_purchases=("purchases", "sum"),
+            total_revenue=("revenue", "sum"),
+        )
     )
     grouped["conversion_rate"] = grouped["total_purchases"] / grouped["total_views"].replace(
         0, pd.NA
@@ -120,11 +129,15 @@ def _top_categories(products_df: pd.DataFrame) -> pd.DataFrame:
 def _geography(traffic_df: pd.DataFrame) -> pd.DataFrame:
     if traffic_df.empty:
         return traffic_df
-    grouped = traffic_df.dropna(subset=["country"]).groupby("country", as_index=False).agg(
-        total_visits=("visits", "sum"),
-        total_users=("users", "sum"),
-        total_purchases=("purchases", "sum"),
-        total_revenue=("revenue", "sum"),
+    grouped = (
+        traffic_df.dropna(subset=["country"])
+        .groupby("country", as_index=False)
+        .agg(
+            total_visits=("visits", "sum"),
+            total_users=("users", "sum"),
+            total_purchases=("purchases", "sum"),
+            total_revenue=("revenue", "sum"),
+        )
     )
     return grouped.sort_values("total_visits", ascending=False)
 
@@ -152,10 +165,14 @@ def _traffic_sources(traffic_df: pd.DataFrame) -> pd.DataFrame:
 def _device_breakdown(traffic_df: pd.DataFrame) -> pd.DataFrame:
     if traffic_df.empty:
         return traffic_df
-    grouped = traffic_df.dropna(subset=["device"]).groupby("device", as_index=False).agg(
-        total_visits=("visits", "sum"),
-        total_users=("users", "sum"),
-        total_purchases=("purchases", "sum"),
+    grouped = (
+        traffic_df.dropna(subset=["device"])
+        .groupby("device", as_index=False)
+        .agg(
+            total_visits=("visits", "sum"),
+            total_users=("users", "sum"),
+            total_purchases=("purchases", "sum"),
+        )
     )
     return grouped.sort_values("total_visits", ascending=False)
 
